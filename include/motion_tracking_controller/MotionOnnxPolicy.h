@@ -23,6 +23,7 @@ class MotionOnnxPolicy : public OnnxPolicy {
   vector_t getJointVelocity() const { return jointVelocity_; }
   std::vector<vector3_t> getBodyPositions() const { return bodyPositions_; }
   std::vector<quaternion_t> getBodyOrientations() const { return bodyOrientations_; }
+  size_t getTimeStep() const { return timeStep_; }
 
   void parseMetadata() override;
 

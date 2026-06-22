@@ -1,13 +1,13 @@
 # launch/wandb.launch.py
 from pathlib import Path
 
-import wandb
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetLaunchConfiguration
 from launch.substitutions import LaunchConfiguration
 
 
 def _download_onnx(run_path: str, dest_dir: str) -> str:
+    import wandb
     api = wandb.Api()
     run = api.run(run_path)
 

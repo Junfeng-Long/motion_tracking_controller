@@ -11,6 +11,7 @@ controller_interface::CallbackReturn MotionTrackingController::on_init() {
 
   try {
     auto_declare("motion.start_step", 0);
+    auto_declare("motion.end_step", 0);
   } catch (const std::exception& e) {
     RCLCPP_ERROR(get_node()->get_logger(), "Exception during init: %s", e.what());
     return CallbackReturn::ERROR;
@@ -29,7 +30,11 @@ controller_interface::CallbackReturn MotionTrackingController::on_configure(cons
   auto policy = std::dynamic_pointer_cast<MotionOnnxPolicy>(policy_);
   cfg_.anchorBody = policy->getAnchorBodyName();
   cfg_.bodyNames = policy->getBodyNames();
+  endStep_ = static_cast<size_t>(get_node()->get_parameter("motion.end_step").as_int());
   RCLCPP_INFO_STREAM(rclcpp::get_logger("MotionTrackingController"), "Load Onnx model from " << policyPath << " successfully !");
+  if (endStep_ > 0) {
+    RCLCPP_INFO(get_node()->get_logger(), "Will stop after %zu steps", endStep_);
+  }
 
   return RlController::on_configure(previous_state);
 }
@@ -48,6 +53,20 @@ controller_interface::CallbackReturn MotionTrackingController::on_deactivate(con
   }
 
   return controller_interface::CallbackReturn::SUCCESS;
+}
+
+controller_interface::return_type MotionTrackingController::update(const rclcpp::Time& time, const rclcpp::Duration& period) {
+  if (RlController::update(time, period) != controller_interface::return_type::OK) {
+    return controller_interface::return_type::ERROR;
+  }
+  if (endStep_ > 0) {
+    auto policy = std::dynamic_pointer_cast<MotionOnnxPolicy>(policy_);
+    if (policy->getTimeStep() >= endStep_) {
+      RCLCPP_INFO(get_node()->get_logger(), "Reached end_step=%zu, stopping.", endStep_);
+      return controller_interface::return_type::ERROR;
+    }
+  }
+  return controller_interface::return_type::OK;
 }
 
 bool MotionTrackingController::parserCommand(const std::string& name) {
