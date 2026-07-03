@@ -5,18 +5,23 @@
 #include "motion_tracking_controller/MotionOnnxPolicy.h"
 
 #include <iostream>
+#include <stdexcept>
 
 namespace legged {
 
 void MotionOnnxPolicy::reset() {
   OnnxPolicy::reset();
   timeStep_ = startStep_;
+  holdTimeStep_ = false;
   forward(vector_t::Zero(getObservationSize()));
 }
 
 vector_t MotionOnnxPolicy::forward(const vector_t& observations) {
   tensor2d_t timeStep(1, 1);
-  timeStep(0, 0) = static_cast<tensor_element_t>(timeStep_++);
+  timeStep(0, 0) = static_cast<tensor_element_t>(timeStep_);
+  if (!holdTimeStep_) {
+    ++timeStep_;
+  }
   inputTensors_[name2Index_.at("time_step")] = timeStep;
   OnnxPolicy::forward(observations);
 
@@ -28,9 +33,28 @@ vector_t MotionOnnxPolicy::forward(const vector_t& observations) {
   auto body_pos_w = outputTensors_[name2Index_.at("body_pos_w")].cast<scalar_t>();
   auto body_quat_w = outputTensors_[name2Index_.at("body_quat_w")].cast<scalar_t>();
 
-  for (size_t i = 0; i < body_pos_w.rows(); ++i) {
-    vector3_t pos = body_pos_w.row(i);
-    vector_t quat = body_quat_w.row(i);
+  const auto bodyCount = bodyNames_.size();
+  const bool flatBodyPos = body_pos_w.rows() == 1 && body_pos_w.cols() == static_cast<Eigen::Index>(3 * bodyCount);
+  const bool matrixBodyPos = body_pos_w.rows() == static_cast<Eigen::Index>(bodyCount) && body_pos_w.cols() == 3;
+  const bool flatBodyQuat = body_quat_w.rows() == 1 && body_quat_w.cols() == static_cast<Eigen::Index>(4 * bodyCount);
+  const bool matrixBodyQuat = body_quat_w.rows() == static_cast<Eigen::Index>(bodyCount) && body_quat_w.cols() == 4;
+  if ((!flatBodyPos && !matrixBodyPos) || (!flatBodyQuat && !matrixBodyQuat)) {
+    throw std::runtime_error("MotionOnnxPolicy: unsupported body output shape");
+  }
+
+  for (size_t i = 0; i < bodyCount; ++i) {
+    vector3_t pos;
+    vector_t quat(4);
+    if (flatBodyPos) {
+      pos = body_pos_w.row(0).segment(3 * i, 3).transpose();
+    } else {
+      pos = body_pos_w.row(i).transpose();
+    }
+    if (flatBodyQuat) {
+      quat = body_quat_w.row(0).segment(4 * i, 4).transpose();
+    } else {
+      quat = body_quat_w.row(i).transpose();
+    }
     quaternion_t ori;
     ori.w() = quat(0);
     ori.coeffs().head(3) = quat.tail(3);

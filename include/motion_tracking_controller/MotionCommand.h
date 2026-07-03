@@ -9,9 +9,21 @@
 
 #include <legged_rl_controllers/CommandManager.h>
 
+#include <limits>
 #include <utility>
 
 namespace legged {
+
+struct MotionTrackingDiagnostics {
+  double jointPositionErrorNorm{std::numeric_limits<double>::quiet_NaN()};
+  double jointVelocityErrorNorm{std::numeric_limits<double>::quiet_NaN()};
+  double jointPositionErrorMax{std::numeric_limits<double>::quiet_NaN()};
+  double anchorPositionErrorNorm{std::numeric_limits<double>::quiet_NaN()};
+  double anchorOrientationErrorAngle{std::numeric_limits<double>::quiet_NaN()};
+  double bodyPositionErrorNorm{std::numeric_limits<double>::quiet_NaN()};
+  double bodyPositionErrorMax{std::numeric_limits<double>::quiet_NaN()};
+  double bodyOrientationErrorAngleMax{std::numeric_limits<double>::quiet_NaN()};
+};
 
 class MotionCommandTerm : public CommandTerm {
  public:
@@ -28,6 +40,8 @@ class MotionCommandTerm : public CommandTerm {
   vector_t getAnchorOrientationLocal() const;
   vector_t getRobotBodyPositionLocal() const;
   vector_t getRobotBodyOrientationLocal() const;
+  MotionTrackingDiagnostics getDiagnostics(const vector_t& jointPosition,
+                                           const vector_t& jointVelocity) const;
 
  protected:
   size_t getSize() const override { return 2 * model_->getNumJoints(); }

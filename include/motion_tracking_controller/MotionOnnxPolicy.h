@@ -24,11 +24,15 @@ class MotionOnnxPolicy : public OnnxPolicy {
   std::vector<vector3_t> getBodyPositions() const { return bodyPositions_; }
   std::vector<quaternion_t> getBodyOrientations() const { return bodyOrientations_; }
   size_t getTimeStep() const { return timeStep_; }
+  // While held, forward() keeps evaluating at the current time_step instead of
+  // advancing the motion clip (e.g. while a guardrail backup has authority).
+  void setHoldTimeStep(bool hold) { holdTimeStep_ = hold; }
 
   void parseMetadata() override;
 
  protected:
   size_t timeStep_ = 0, startStep_ = 0;
+  bool holdTimeStep_ = false;
   vector_t jointPosition_;
   vector_t jointVelocity_;
   std::vector<vector3_t> bodyPositions_;

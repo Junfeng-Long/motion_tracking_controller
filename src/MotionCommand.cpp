@@ -4,7 +4,18 @@
 
 #include "motion_tracking_controller/MotionCommand.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace legged {
+namespace {
+
+double rotationAngle(const matrix3_t& rot) {
+  const double trace = std::clamp((rot.trace() - 1.0) * 0.5, -1.0, 1.0);
+  return std::acos(trace);
+}
+
+}  // namespace
 
 vector_t MotionCommandTerm::getValue() {
   return (vector_t(getSize()) << motionPolicy_->getJointPosition(), motionPolicy_->getJointVelocity()).finished();
@@ -12,6 +23,7 @@ vector_t MotionCommandTerm::getValue() {
 
 void MotionCommandTerm::reset() {
   const auto& pinModel = model_->getPinModel();
+  bodyIndices_.clear();
   anchorRobotIndex_ = pinModel.getFrameId(cfg_.anchorBody);
   if (anchorRobotIndex_ >= pinModel.nframes) {
     throw std::runtime_error("Anchor body " + cfg_.anchorBody + " not found.");
@@ -50,7 +62,7 @@ vector3_t MotionCommandTerm::getAnchorPositionLocal() const {
   const auto& data = model_->getPinData();
   const auto& anchorPoseReal = data.oMf[anchorRobotIndex_];
 
-  const auto& anchorPos = motionPolicy_->getBodyPositions()[anchorMotionIndex_];
+  const auto anchorPos = motionPolicy_->getBodyPositions()[anchorMotionIndex_];
   return anchorPoseReal.actInv(worldToInit_.act(anchorPos));
 }
 
@@ -79,12 +91,75 @@ vector_t MotionCommandTerm::getRobotBodyOrientationLocal() const {
   const auto& anchorPoseReal = data.oMf[anchorRobotIndex_];
   vector_t value(6 * cfg_.bodyNames.size());
   for (size_t i = 0; i < cfg_.bodyNames.size(); ++i) {
-    const auto& rot = anchorPoseReal.actInv(data.oMf[bodyIndices_[i]]).rotation();
+    const auto rot = anchorPoseReal.actInv(data.oMf[bodyIndices_[i]]).rotation();
     vector_t rot6(6);
     rot6 << rot(0, 0), rot(0, 1), rot(1, 0), rot(1, 1), rot(2, 0), rot(2, 1);
     value.segment(i * 6, 6) = rot6;
   }
   return value;
+}
+
+MotionTrackingDiagnostics MotionCommandTerm::getDiagnostics(const vector_t& jointPosition,
+                                                            const vector_t& jointVelocity) const {
+  MotionTrackingDiagnostics diag;
+
+  const vector_t refJointPosition = motionPolicy_->getJointPosition();
+  if (jointPosition.size() == refJointPosition.size() && jointPosition.allFinite() && refJointPosition.allFinite()) {
+    const vector_t error = jointPosition - refJointPosition;
+    diag.jointPositionErrorNorm = error.norm();
+    diag.jointPositionErrorMax = error.cwiseAbs().maxCoeff();
+  }
+
+  const vector_t refJointVelocity = motionPolicy_->getJointVelocity();
+  if (jointVelocity.size() == refJointVelocity.size() && jointVelocity.allFinite() && refJointVelocity.allFinite()) {
+    diag.jointVelocityErrorNorm = (jointVelocity - refJointVelocity).norm();
+  }
+
+  const auto& data = model_->getPinData();
+  if (anchorRobotIndex_ >= data.oMf.size() ||
+      anchorMotionIndex_ >= motionPolicy_->getBodyPositions().size() ||
+      anchorMotionIndex_ >= motionPolicy_->getBodyOrientations().size()) {
+    return diag;
+  }
+
+  const auto& anchorPoseReal = data.oMf[anchorRobotIndex_];
+  pinocchio::SE3 anchorPoseRef(motionPolicy_->getBodyOrientations()[anchorMotionIndex_],
+                               motionPolicy_->getBodyPositions()[anchorMotionIndex_]);
+  anchorPoseRef = worldToInit_.act(anchorPoseRef);
+  const auto anchorError = anchorPoseReal.actInv(anchorPoseRef);
+  diag.anchorPositionErrorNorm = anchorError.translation().norm();
+  diag.anchorOrientationErrorAngle = rotationAngle(anchorError.rotation());
+
+  const auto& refBodyPositions = motionPolicy_->getBodyPositions();
+  const auto& refBodyOrientations = motionPolicy_->getBodyOrientations();
+  const size_t bodyCount = std::min({bodyIndices_.size(), refBodyPositions.size(), refBodyOrientations.size()});
+  if (bodyCount == 0) {
+    return diag;
+  }
+
+  double bodyPositionSquaredNorm = 0.0;
+  double maxBodyPositionError = 0.0;
+  double maxBodyOrientationError = 0.0;
+  for (size_t i = 0; i < bodyCount; ++i) {
+    if (bodyIndices_[i] >= data.oMf.size()) {
+      continue;
+    }
+    const auto bodyPoseRealLocal = anchorPoseReal.actInv(data.oMf[bodyIndices_[i]]);
+    pinocchio::SE3 bodyPoseRefWorld(refBodyOrientations[i], refBodyPositions[i]);
+    bodyPoseRefWorld = worldToInit_.act(bodyPoseRefWorld);
+    const auto bodyPoseRefLocal = anchorPoseRef.actInv(bodyPoseRefWorld);
+
+    const double positionError = (bodyPoseRealLocal.translation() - bodyPoseRefLocal.translation()).norm();
+    bodyPositionSquaredNorm += positionError * positionError;
+    maxBodyPositionError = std::max(maxBodyPositionError, positionError);
+    maxBodyOrientationError = std::max(
+        maxBodyOrientationError,
+        rotationAngle(bodyPoseRealLocal.rotation().transpose() * bodyPoseRefLocal.rotation()));
+  }
+  diag.bodyPositionErrorNorm = std::sqrt(bodyPositionSquaredNorm);
+  diag.bodyPositionErrorMax = maxBodyPositionError;
+  diag.bodyOrientationErrorAngleMax = maxBodyOrientationError;
+  return diag;
 }
 
 }  // namespace legged
