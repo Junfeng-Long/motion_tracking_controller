@@ -13,6 +13,8 @@ void MotionOnnxPolicy::reset() {
   OnnxPolicy::reset();
   timeStep_ = startStep_;
   holdTimeStep_ = false;
+  timeScale_ = 1.0;
+  timeAccumulator_ = 0.0;
   forward(vector_t::Zero(getObservationSize()));
 }
 
@@ -20,7 +22,11 @@ vector_t MotionOnnxPolicy::forward(const vector_t& observations) {
   tensor2d_t timeStep(1, 1);
   timeStep(0, 0) = static_cast<tensor_element_t>(timeStep_);
   if (!holdTimeStep_) {
-    ++timeStep_;
+    timeAccumulator_ += timeScale_;
+    while (timeAccumulator_ >= 1.0) {
+      timeAccumulator_ -= 1.0;
+      ++timeStep_;
+    }
   }
   inputTensors_[name2Index_.at("time_step")] = timeStep;
   OnnxPolicy::forward(observations);

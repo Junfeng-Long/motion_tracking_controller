@@ -33,6 +33,13 @@ class MotionCommandTerm : public CommandTerm {
       : cfg_(std::move(cfg)), motionPolicy_(std::move(motionPolicy)), anchorRobotIndex_(0), anchorMotionIndex_(0) {}
 
   vector_t getValue() override;
+
+  // Safety reference blending: as blend -> 1 the reference morphs into "hold
+  // holdJointPosition right where the robot is" (ref joints -> hold pose,
+  // ref velocity -> 0, anchor error -> identity), so the tracking policy
+  // itself produces the safe behavior instead of fighting the backup.
+  void setSafetyBlend(double blend, const vector_t& holdJointPosition);
+  const pinocchio::SE3& getWorldToInit() const { return worldToInit_; }
   void reset() override;
 
   MotionCommandCfg getCfg() const { return cfg_; }
@@ -52,6 +59,8 @@ class MotionCommandTerm : public CommandTerm {
   size_t anchorRobotIndex_, anchorMotionIndex_;
   std::vector<size_t> bodyIndices_{};
   pinocchio::SE3 worldToInit_;
+  double safetyBlend_{0.0};
+  vector_t safetyHoldJointPosition_;
 };
 
 template <typename Scalar>

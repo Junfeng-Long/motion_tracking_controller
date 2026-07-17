@@ -11,7 +11,8 @@ namespace legged {
 class MotionOnnxPolicy : public OnnxPolicy {
  public:
   using SharedPtr = std::shared_ptr<MotionOnnxPolicy>;
-  MotionOnnxPolicy(const std::string& modelPath, size_t startStep) : OnnxPolicy(modelPath), startStep_(startStep) {}
+  MotionOnnxPolicy(const std::string& modelPath, size_t startStep, int intraOpThreads = 1)
+      : OnnxPolicy(modelPath, intraOpThreads), startStep_(startStep) {}
 
   void reset() override;
   vector_t forward(const vector_t& observations) override;
@@ -27,12 +28,24 @@ class MotionOnnxPolicy : public OnnxPolicy {
   // While held, forward() keeps evaluating at the current time_step instead of
   // advancing the motion clip (e.g. while a guardrail backup has authority).
   void setHoldTimeStep(bool hold) { holdTimeStep_ = hold; }
+  // Reference time dilation: the clip index advances by scale (in [0,1])
+  // rows per control cycle, accumulated fractionally. 1 = nominal rate,
+  // 0 = paused (the freeze is the scale=0 limit).
+  void setTimeScale(double scale) { timeScale_ = scale < 0.0 ? 0.0 : (scale > 1.0 ? 1.0 : scale); }
+  // Jump the clip cursor (used by the shadow nominal rollout to start at the
+  // live controller's current step).
+  void setTimeStep(size_t step) {
+    timeStep_ = step;
+    timeAccumulator_ = 0.0;
+  }
 
   void parseMetadata() override;
 
  protected:
   size_t timeStep_ = 0, startStep_ = 0;
   bool holdTimeStep_ = false;
+  double timeScale_ = 1.0;
+  double timeAccumulator_ = 0.0;
   vector_t jointPosition_;
   vector_t jointVelocity_;
   std::vector<vector3_t> bodyPositions_;

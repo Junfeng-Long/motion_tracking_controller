@@ -17,8 +17,21 @@ double rotationAngle(const matrix3_t& rot) {
 
 }  // namespace
 
+void MotionCommandTerm::setSafetyBlend(double blend, const vector_t& holdJointPosition) {
+  safetyBlend_ = std::clamp(blend, 0.0, 1.0);
+  safetyHoldJointPosition_ = holdJointPosition;
+}
+
 vector_t MotionCommandTerm::getValue() {
-  return (vector_t(getSize()) << motionPolicy_->getJointPosition(), motionPolicy_->getJointVelocity()).finished();
+  vector_t jointPosition = motionPolicy_->getJointPosition();
+  vector_t jointVelocity = motionPolicy_->getJointVelocity();
+  if (safetyBlend_ > 0.0) {
+    if (safetyHoldJointPosition_.size() == jointPosition.size()) {
+      jointPosition = (1.0 - safetyBlend_) * jointPosition + safetyBlend_ * safetyHoldJointPosition_;
+    }
+    jointVelocity *= (1.0 - safetyBlend_);
+  }
+  return (vector_t(getSize()) << jointPosition, jointVelocity).finished();
 }
 
 void MotionCommandTerm::reset() {
@@ -63,13 +76,18 @@ vector3_t MotionCommandTerm::getAnchorPositionLocal() const {
   const auto& anchorPoseReal = data.oMf[anchorRobotIndex_];
 
   const auto anchorPos = motionPolicy_->getBodyPositions()[anchorMotionIndex_];
-  return anchorPoseReal.actInv(worldToInit_.act(anchorPos));
+  return (1.0 - safetyBlend_) * anchorPoseReal.actInv(worldToInit_.act(anchorPos));
 }
 
 vector_t MotionCommandTerm::getAnchorOrientationLocal() const {
   const auto& anchorPoseReal = model_->getPinData().oMf[anchorRobotIndex_];
   const pinocchio::SE3 anchorOri(motionPolicy_->getBodyOrientations()[anchorMotionIndex_], vector3_t::Zero());
-  const auto rot = anchorPoseReal.actInv(worldToInit_.act(anchorOri)).rotation();
+  matrix3_t rot = anchorPoseReal.actInv(worldToInit_.act(anchorOri)).rotation();
+  if (safetyBlend_ > 0.0) {
+    // geodesic scaling toward identity: R -> exp((1-blend) * log(R))
+    const Eigen::AngleAxisd aa(rot);
+    rot = Eigen::AngleAxisd((1.0 - safetyBlend_) * aa.angle(), aa.axis()).toRotationMatrix();
+  }
   vector_t rot6(6);
   rot6 << rot(0, 0), rot(0, 1), rot(1, 0), rot(1, 1), rot(2, 0), rot(2, 1);
   return rot6;
